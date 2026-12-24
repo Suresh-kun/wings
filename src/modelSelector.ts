@@ -1,66 +1,51 @@
-// Arrow-key model picker. ↑/↓ to move, Enter to select, Esc to cancel.
-import { emitKeypressEvents, type Key } from "node:readline";
-import ollama from "ollama";
-const rgb = (r: number, g: number, b: number) => `\x1b[38;2;${r};${g};${b}m`;
-const GOLD = rgb(255, 215, 0);
-const BRONZE = rgb(205, 127, 50);
-const CORNSILK = rgb(255, 248, 220);
-const RESET = "\x1b[0m";
-const WIDTH = 64;
+// modelSelector.ts
+import "dotenv/config";
+import OpenAI from "openai";
+import { select } from "@inquirer/prompts";
 
-export let model = "qwen2.5:3b"; // use your current model here
-export const  setModel = (name: string) => { model = name; };
-export const listModels = async () =>
-  (await ollama.list()).models.map((m) => m.name);
+const PROVIDERS = {
+  groq: {
+    url: "https://api.groq.com/openai/v1",
+    model: process.env.GROQ_MODEL ?? "openai/gpt-oss-120b",
+  },
+  ollama: {
+    url: `${process.env.OLLAMA_HOST ?? "http://127.0.0.1:11434"}/v1`,
+    model: process.env.OLLAMA_MODEL ?? "qwen2.5:3b",
+  },
+} as const;
 
-export function selectModel(models: string[], current: string): Promise<string | undefined> {
-  if (!models.length) return Promise.resolve(undefined);
+type ProviderName = keyof typeof PROVIDERS;
 
-  const { stdin, stdout } = process;
-  let index = Math.max(0, models.indexOf(current));
-  let drawn = 0;
+const getKey = (p: ProviderName) =>
+  p === "groq" ? (process.env.GROQ_API_KEY ?? "") : "ollama";
 
-  const rule = (left: string, title: string, right: string) =>
-    `${BRONZE}${left}─${GOLD}${title}${BRONZE}${"─".repeat(WIDTH - 3 - title.length)}${right}${RESET}`;
+export let currentProvider: ProviderName = (process.env.GROQ_API_KEY ? "groq" : "ollama") as ProviderName;
 
-  const draw = () => {
-    const rows = models.map((name, i) => {
-      const text = `${i === index ? "❯" : " "} ${name}${name === current ? "  (current)" : ""}`;
-      const fitted = text.slice(0, WIDTH - 3).padEnd(WIDTH - 3);
-      return `${BRONZE}│ ${i === index ? GOLD : CORNSILK}${fitted}${BRONZE}│${RESET}`;
-    });
-    const lines = [rule("╭", " select model ", "╮"), ...rows, rule("╰", " ↑↓ move · enter select · esc cancel ", "╯")];
-    if (drawn) stdout.write(`\x1b[${drawn}A`); // go back up and draw over the old list
-    stdout.write(lines.map((l) => `\x1b[2K${l}\n`).join(""));
-    drawn = lines.length;
-  };
+export let client = new OpenAI({ baseURL: PROVIDERS[currentProvider].url, apiKey: getKey(currentProvider) });
+export let model = PROVIDERS[currentProvider].model;
 
-  return new Promise((resolve) => {
-    // Set aside the chat prompt's key handlers while the menu is open.
-    const saved = stdin.listeners("keypress") as ((...args: unknown[]) => void)[];
-    const wasRaw = stdin.isRaw;
+export async function pickProvider() {
+  currentProvider = (await select({
+    message: "Provider?",
+    choices: Object.keys(PROVIDERS),
+    default: currentProvider,
+  })) as ProviderName;
 
-    const onKey = (_: string, key: Key) => {
-      if (key.name === "up") index = (index - 1 + models.length) % models.length;
-      else if (key.name === "down") index = (index + 1) % models.length;
-      else if (key.name === "return") return done(models[index]);
-      else if (key.name === "escape" || (key.ctrl && key.name === "c")) return done(undefined);
-      else return;
-      draw();
-    };
+  const key = getKey(currentProvider);
+  if (!key) {
+    console.error(`Missing API key for ${currentProvider}. Set GROQ_API_KEY in .env.`);
+    return currentProvider;
+  }
+  client = new OpenAI({ baseURL: PROVIDERS[currentProvider].url, apiKey: key });
+  return currentProvider;
+}
 
-    const done = (choice?: string) => {
-      stdin.removeListener("keypress", onKey);
-      saved.forEach((listener) => stdin.on("keypress", listener));
-      stdin.setRawMode?.(wasRaw);
-      resolve(choice);
-    };
-
-    emitKeypressEvents(stdin);
-    stdin.removeAllListeners("keypress");
-    stdin.on("keypress", onKey);
-    stdin.setRawMode?.(true);
-    stdin.resume();
-    draw();
+export async function pickModel() {
+  const models = (await client.models.list()).data.map((m) => m.id);
+  model = await select({
+    message: `Model (${currentProvider})?`,
+    choices: models,
+    default: model,
   });
+  return model;
 }

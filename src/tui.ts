@@ -33,6 +33,10 @@ export function banner(session: string) {
   console.log(rule("╰", "", "╯"));
 }
 
+// Small one-line loading spinner + elapsed timer.
+const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const SPINNER_COLORS = [GOLD, AMBER, BRONZE, AMBER];
+
 // Everything reply() prints goes inside the rounded frame.
 export async function frame(reply: () => Promise<unknown>) {
   const real = process.stdout.write;
@@ -42,7 +46,45 @@ export async function frame(reply: () => Promise<unknown>) {
   let breaks = 0; // held back so there is no empty line at the end
 
   write(rule("╭", " ◆ wings ", "╮") + edge);
+
+  // Loading state
+  let idx = 0;
+  let timer: NodeJS.Timeout | null = null;
+  let active = false;
+  let drawn = false;
+  const startTime = Date.now();
+
+  const draw = () => {
+    const sym = SPINNER[idx % SPINNER.length];
+    const color = SPINNER_COLORS[idx % SPINNER_COLORS.length];
+    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+    const line = `${color}${sym}${RESET} ${CORNSILK}thinking${RESET}  ${GOLD}${elapsed}s${RESET}`;
+    if (drawn) write(`\r\x1b[2K`);
+    write(line);
+    drawn = true;
+    idx++;
+  };
+
+  const start = () => {
+    if (active) return;
+    active = true;
+    draw();
+    timer = setInterval(draw, 80);
+  };
+
+  const stop = () => {
+    if (!active) return;
+    active = false;
+    if (timer) clearInterval(timer);
+    timer = null;
+    if (drawn) {
+      write(`\r\x1b[2K${BRONZE}│${CORNSILK} `);
+      drawn = false;
+    }
+  };
+
   process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
+    if (active) stop();
     for (const c of Buffer.from(chunk).toString()) {
       if (c === "\n" || (c === " " && col >= WIDTH - 12)) {
         breaks++;
@@ -57,9 +99,12 @@ export async function frame(reply: () => Promise<unknown>) {
     return true;
   }) as typeof real;
 
+  start();
+
   try {
     await reply();
   } finally {
+    stop();
     process.stdout.write = real;
     write("\n" + rule("╰", "", "╯") + "\n");
   }

@@ -1,0 +1,8 @@
+use_default_settings: true
+server:
+  secret_key: "put-any-long-random-text-here"
+  limiter: false
+search:
+  formats:
+    - html
+    - json
