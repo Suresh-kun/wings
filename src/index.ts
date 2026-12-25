@@ -45,7 +45,10 @@ async function main() {
     }
 
     messages.push({ role: "user", content: input });
-    await runAgent(active.adapter, active.model, tools, messages);
+    await runAgent(active.adapter, active.model, tools, messages, async (command) => {
+      const answer = await rl.question(`\nAllow command?\n  ${command}\n[y/N] `);
+      return /^y(es)?$/i.test(answer.trim());
+    });
     await writeFile(historyFile, JSON.stringify(messages, null, 2));
   }
 
